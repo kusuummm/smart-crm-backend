@@ -115,10 +115,10 @@ const sendMessage = asyncHandler(async (req, res) => {
 
       return res.status(201).json({
         success: true,
+        status: 'delivered',
         deliveredVia: 'real_whatsapp',
         isRealWhatsApp: true,
         isCloudApi: false,
-        status: 'delivered',
         message: messageText,
         templateName: req.body.templateName || '',
         recipient: {
@@ -240,6 +240,7 @@ const sendMessage = asyncHandler(async (req, res) => {
 
   res.status(statusCode).json({
     success: isCloudSuccess || !isConfigured,
+    status: logStatus,
     deliveredVia: deliveryMode,
     isCloudApi: isCloudSuccess,
     isTestMode: !isConfigured,
@@ -334,6 +335,7 @@ const sendTemplate = asyncHandler(async (req, res) => {
 
       return res.status(201).json({
         success: true,
+        status: 'delivered',
         deliveredVia: 'real_whatsapp',
         isRealWhatsApp: true,
         isCloudApi: false,
@@ -427,6 +429,7 @@ const sendTemplate = asyncHandler(async (req, res) => {
 
   res.status(201).json({
     success: true,
+    status: logStatus,
     deliveredVia: deliveryMode,
     isCloudApi: isCloudSuccess,
     isTestMode: !isConfigured,
@@ -512,6 +515,7 @@ const sendFollowUpReminder = asyncHandler(async (req, res) => {
 
   res.status(201).json({
     success: true,
+    status: logStatus,
     deliveredVia: deliveryMode,
     isCloudApi: isCloudSuccess,
     isTestMode: !isConfigured,
@@ -651,24 +655,42 @@ const receiveWebhook = (req, res) => {
           const value = change?.value;
           if (!value) continue;
 
-          // Delivery/read status updates
+          // Delivery/read status updates (monotonic progression: queued/logged -> sent -> delivered -> read)
+          const ALLOWED_PREV_STATUSES = {
+            sent: ['queued', 'logged'],
+            delivered: ['queued', 'logged', 'sent'],
+            read: ['queued', 'logged', 'sent', 'delivered'],
+            failed: ['queued', 'logged', 'sent'],
+          };
           const statuses = value.statuses || [];
           for (const statusUpdate of statuses) {
             if (statusUpdate.id) {
-              const updateData = { status: statusUpdate.status };
+              const nextStatus = String(statusUpdate.status || '').toLowerCase();
+              const allowedPrev = ALLOWED_PREV_STATUSES[nextStatus];
+              const updateData = { status: nextStatus };
               if (statusUpdate.errors && statusUpdate.errors.length > 0) {
                 const errDetails = statusUpdate.errors
                   .map((e) => `${e.title || e.message || 'Error'} (code ${e.code})`)
                   .join('; ');
                 updateData.error = errDetails;
                 console.warn(
-                  `[Meta WhatsApp Webhook] Message ${statusUpdate.id} status=${statusUpdate.status} error=${errDetails}`
+                  `[Meta WhatsApp Webhook] Message ${statusUpdate.id} status=${nextStatus} error=${errDetails}`
                 );
               }
-              await WhatsAppLog.findOneAndUpdate(
-                { providerMessageId: statusUpdate.id },
-                { $set: updateData }
-              );
+              if (allowedPrev) {
+                await WhatsAppLog.findOneAndUpdate(
+                  {
+                    providerMessageId: statusUpdate.id,
+                    status: { $in: allowedPrev },
+                  },
+                  { $set: updateData }
+                );
+              } else if (updateData.error) {
+                await WhatsAppLog.findOneAndUpdate(
+                  { providerMessageId: statusUpdate.id },
+                  { $set: { error: updateData.error } }
+                );
+              }
             }
           }
 

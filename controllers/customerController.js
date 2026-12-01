@@ -121,12 +121,16 @@ const createCustomer = asyncHandler(async (req, res) => {
 
   const customer = await Customer.create(payload);
 
+  const validLeadStatuses = ['new', 'contacted', 'interested', 'meeting', 'follow-up', 'converted', 'not-interested'];
+  const initialLeadStatus = validLeadStatuses.includes(req.body.leadStatus) ? req.body.leadStatus : 'new';
+  const initialLeadRemark = (payload.remarks || req.body.remark || 'Lead created').toString().trim() || 'Lead created';
+
   const lead = await Lead.create({
     customerId: customer._id,
     customerName: customer.name,
-    status: 'new',
+    status: initialLeadStatus,
     telecallerId: customer.telecallerId || null,
-    history: [{ status: 'new', date: new Date(), remark: 'Lead created', updatedBy: req.user._id }],
+    history: [{ status: initialLeadStatus, date: new Date(), remark: initialLeadRemark, updatedBy: req.user._id }],
   });
 
   // Automatically dispatch notification emails to both Customer and Lead Owner

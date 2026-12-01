@@ -15,7 +15,7 @@ const getTelephonyConfig = asyncHandler(async (req, res) => {
     success: true,
     telephony: {
       provider,
-      mode: process.env.TWILIO_ACCOUNT_SID ? 'twilio' : process.env.EXOTEL_API_KEY ? 'exotel' : 'softphone',
+      mode: process.env.TWILIO_ACCOUNT_SID ? 'twilio' : process.env.EXOTEL_API_KEY ? 'exotel' : 'browser-dialer',
       virtualNumbers,
       callRecordingEnabled: true,
       features: {
@@ -28,7 +28,7 @@ const getTelephonyConfig = asyncHandler(async (req, res) => {
   });
 });
 
-// @desc    Server-side click-to-call bridge (Twilio / Exotel / Softphone)
+// @desc    Server-side click-to-call bridge (Twilio / Exotel / Browser Dialer)
 // @route   POST /api/telephony/call
 // @access  Private
 const initiateCall = asyncHandler(async (req, res) => {

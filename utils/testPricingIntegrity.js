@@ -81,7 +81,7 @@ async function runTests() {
   await connectDB();
 
   // Clean up any previous test records
-  const testEmails = ['pricing_admin@crm.com', 'pricing_alice@crm.com', 'pricing_bob@crm.com'];
+  const testEmails = ['pricing_admin@crm.com', 'pricing_admin2@crm.com', 'pricing_alice@crm.com', 'pricing_bob@crm.com'];
   await User.deleteMany({ email: { $in: testEmails } });
   await Customer.deleteMany({ email: 'pricing_client@example.org' });
 
@@ -89,6 +89,15 @@ async function runTests() {
   const adminUser = await User.create({
     name: 'Pricing Admin',
     email: 'pricing_admin@crm.com',
+    password: 'Password123!',
+    role: 'admin',
+    status: 'active',
+    isApproved: true,
+  });
+
+  const adminTwo = await User.create({
+    name: 'Secondary Admin',
+    email: 'pricing_admin2@crm.com',
     password: 'Password123!',
     role: 'admin',
     status: 'active',
@@ -117,6 +126,10 @@ async function runTests() {
   const adminSid = new mongoose.Types.ObjectId().toString();
   await Session.create({ user: adminUser._id, tokenId: adminSid, userAgent: 'test', ip: '127.0.0.1' });
   const adminToken = jwt.sign({ id: adminUser._id, role: adminUser.role, sid: adminSid }, process.env.JWT_SECRET, { expiresIn: '1h' });
+
+  const adminTwoSid = new mongoose.Types.ObjectId().toString();
+  await Session.create({ user: adminTwo._id, tokenId: adminTwoSid, userAgent: 'test', ip: '127.0.0.1' });
+  const adminTwoToken = jwt.sign({ id: adminTwo._id, role: adminTwo.role, sid: adminTwoSid }, process.env.JWT_SECRET, { expiresIn: '1h' });
 
   const aliceSid = new mongoose.Types.ObjectId().toString();
   await Session.create({ user: memberAlice._id, tokenId: aliceSid, userAgent: 'test', ip: '127.0.0.1' });
@@ -168,9 +181,22 @@ async function runTests() {
 
   console.log('--- 1. SERVER-SIDE PRICING CATALOG & CALCULATION ---');
   {
-    // Retrieve official pricing catalog
-    const res = await request('GET', '/api/wallet/pricing/catalog', {
+    // Verify non-admin members are strictly blocked from wallet/balance endpoints
+    const memberWalletRes = await request('GET', '/api/wallet', {
       headers: { Authorization: `Bearer ${aliceToken}` },
+    });
+    assert(memberWalletRes.status === 403, `Non-admin member GET /api/wallet is blocked with 403 (got ${memberWalletRes.status})`);
+
+    const memberRechargeRes = await request('POST', '/api/wallet/recharge', {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      body: { orderId: 'order_blocked', paymentId: 'pay_blocked' },
+    });
+    assert(memberRechargeRes.status === 403, `Non-admin member POST /api/wallet/recharge is blocked with 403 (got ${memberRechargeRes.status})`);
+  }
+  {
+    // Retrieve official pricing catalog (Admin)
+    const res = await request('GET', '/api/wallet/pricing/catalog', {
+      headers: { Authorization: `Bearer ${adminToken}` },
     });
     assert(res.status === 200, `GET /api/wallet/pricing/catalog returns 200 (got ${res.status})`);
     assert(Array.isArray(res.data.products) && res.data.products.length >= 8, `Catalog contains valid products`);
@@ -179,7 +205,7 @@ async function runTests() {
   {
     // Calculate pricing for Annual Pro plan without discounts
     const res = await request('POST', '/api/wallet/calculate-pricing', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: {
         items: [{ productId: 'pro_annual', quantity: 1 }],
       },
@@ -192,7 +218,7 @@ async function runTests() {
   {
     // Calculate pricing with authorized promo code ANNUAL20 (20% off capped at ₹3,000)
     const res = await request('POST', '/api/wallet/calculate-pricing', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: {
         items: [{ productId: 'pro_annual', quantity: 1 }],
         promoCode: 'ANNUAL20',
@@ -207,7 +233,7 @@ async function runTests() {
   {
     // Attacker submits an invalid / non-existent promo code
     const res = await request('POST', '/api/wallet/calculate-pricing', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: {
         items: [{ productId: 'pro_annual', quantity: 1 }],
         promoCode: 'HACK99_FREE_EVERYTHING',
@@ -218,7 +244,7 @@ async function runTests() {
   {
     // Attacker submits an unknown / forged product ID
     const res = await request('POST', '/api/wallet/calculate-pricing', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: {
         items: [{ productId: 'custom_free_tier', quantity: 1 }],
       },
@@ -228,7 +254,7 @@ async function runTests() {
   {
     // Attacker claims an arbitrary discounted total during calculation (Price Tampering)
     const res = await request('POST', '/api/wallet/calculate-pricing', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: {
         items: [{ productId: 'pro_annual', quantity: 1 }],
         claimedPricing: { total: 10 }, // Claims to pay only ₹10
@@ -239,7 +265,7 @@ async function runTests() {
   {
     // Negative or zero wallet top-up
     const res = await request('POST', '/api/wallet/calculate-pricing', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: { amount: -500 },
     });
     assert(res.status === 400, `Negative wallet amount is rejected with 400 (got ${res.status})`);
@@ -247,7 +273,7 @@ async function runTests() {
   {
     // Below minimum recharge threshold
     const res = await request('POST', '/api/wallet/calculate-pricing', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: { amount: 2 },
     });
     assert(res.status === 400, `Wallet amount below minimum (₹10) is rejected with 400 (got ${res.status})`);
@@ -258,7 +284,7 @@ async function runTests() {
   {
     // Create an order for ₹500 wallet recharge
     const res = await request('POST', '/api/wallet/create-order', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: { amount: 500 },
     });
     assert(res.status === 200, `Create order returns 200 (got ${res.status})`);
@@ -273,7 +299,7 @@ async function runTests() {
   {
     // Attacker attempts to create order with tampered claimed pricing
     const res = await request('POST', '/api/wallet/create-order', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: {
         items: [{ productId: 'biz_phone_annual', quantity: 1 }],
         claimedPricing: { total: 1 }, // Try to purchase for ₹1
@@ -286,7 +312,7 @@ async function runTests() {
   {
     // Attacker attempts direct recharge without an orderId
     const res = await request('POST', '/api/wallet/recharge', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: {
         amount: 5000,
         paymentMethod: 'UPI',
@@ -298,7 +324,7 @@ async function runTests() {
   {
     // Attacker attempts recharge with fake / non-existent orderId
     const res = await request('POST', '/api/wallet/recharge', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: {
         orderId: 'order_non_existent_fake_123',
         amount: 500,
@@ -311,7 +337,7 @@ async function runTests() {
   {
     // Attacker attempts to recharge with a tampered amount (sending amount: 50000 on a ₹500 order)
     const res = await request('POST', '/api/wallet/recharge', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: {
         orderId: validOrder.orderId,
         amount: 50000, // Tampered claim!
@@ -322,9 +348,9 @@ async function runTests() {
     assert(res.status === 400, `Recharge with tampered amount is rejected with 400 Bad Request (got ${res.status})`);
   }
   {
-    // Bob attempts to pay / claim Alice's order (BOLA / Cross-Account Theft)
+    // Secondary Admin attempts to pay / claim primary Admin's order (BOLA / Cross-Account Theft)
     const res = await request('POST', '/api/wallet/recharge', {
-      headers: { Authorization: `Bearer ${bobToken}` },
+      headers: { Authorization: `Bearer ${adminTwoToken}` },
       body: {
         orderId: validOrder.orderId,
         paymentMethod: 'UPI',
@@ -334,9 +360,9 @@ async function runTests() {
     assert(res.status === 403, `Cross-account order execution is rejected with 403 Forbidden (got ${res.status})`);
   }
   {
-    // Alice executes legitimate payment on her order
+    // Primary Admin executes legitimate payment on order
     const res = await request('POST', '/api/wallet/recharge', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: {
         orderId: validOrder.orderId,
         paymentMethod: 'UPI',
@@ -353,7 +379,7 @@ async function runTests() {
   {
     // Duplicate payment / Replay attack on the same order
     const res = await request('POST', '/api/wallet/recharge', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: {
         orderId: validOrder.orderId,
         paymentMethod: 'UPI',
@@ -368,7 +394,7 @@ async function runTests() {
   {
     // Create an order for product checkout: lead_addon_pack (₹1,000 + 18% GST = ₹1,180)
     const res = await request('POST', '/api/wallet/create-order', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: {
         items: [{ productId: 'lead_addon_pack', quantity: 1 }],
       },
@@ -378,38 +404,38 @@ async function runTests() {
     addonOrder = res.data;
   }
   {
-    // Alice currently has ₹500 in wallet, tries to pay for ₹1,180 order with wallet
+    // Admin currently has ₹500 in wallet, tries to pay for ₹1,180 order with wallet
     const res = await request('POST', '/api/wallet/pay-with-wallet', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: { orderId: addonOrder.orderId },
     });
     assert(res.status === 400, `Payment with insufficient wallet balance is rejected with 400 (got ${res.status})`);
   }
   {
-    // Bob attempts to pay for Alice's addon order with his wallet
+    // Secondary Admin attempts to pay for primary Admin's addon order with another wallet
     const res = await request('POST', '/api/wallet/pay-with-wallet', {
-      headers: { Authorization: `Bearer ${bobToken}` },
+      headers: { Authorization: `Bearer ${adminTwoToken}` },
       body: { orderId: addonOrder.orderId },
     });
     assert(res.status === 403, `Cross-account pay-with-wallet is rejected with 403 (got ${res.status})`);
   }
   {
-    // Alice tops up another ₹1,000 to have sufficient balance (₹500 + ₹1,000 = ₹1,500)
+    // Admin tops up another ₹1,000 to have sufficient balance (₹500 + ₹1,000 = ₹1,500)
     const topupOrderRes = await request('POST', '/api/wallet/create-order', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: { amount: 1000 },
     });
     await request('POST', '/api/wallet/recharge', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: {
         orderId: topupOrderRes.data.orderId,
         paymentId: `pay_topup_${Date.now()}`,
       },
     });
 
-    // Now Alice pays for addonOrder (₹1,180) using wallet balance
+    // Now Admin pays for addonOrder (₹1,180) using wallet balance
     const payRes = await request('POST', '/api/wallet/pay-with-wallet', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: { orderId: addonOrder.orderId },
     });
     assert(payRes.status === 200, `Pay order with sufficient wallet balance succeeds with 200 (got ${payRes.status})`);
@@ -422,7 +448,7 @@ async function runTests() {
   {
     // Replay attack on pay-with-wallet for already fulfilled order
     const res = await request('POST', '/api/wallet/pay-with-wallet', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
       body: { orderId: addonOrder.orderId },
     });
     assert(res.status === 409, `Replay pay-with-wallet on paid order is rejected with 409 Conflict (got ${res.status})`);
@@ -430,10 +456,10 @@ async function runTests() {
   {
     // Query order history
     const res = await request('GET', '/api/wallet/orders', {
-      headers: { Authorization: `Bearer ${aliceToken}` },
+      headers: { Authorization: `Bearer ${adminToken}` },
     });
     assert(res.status === 200, `GET /api/wallet/orders returns 200 (got ${res.status})`);
-    assert(Array.isArray(res.data.orders) && res.data.orders.length >= 2, `Alice receives her order history`);
+    assert(Array.isArray(res.data.orders) && res.data.orders.length >= 2, `Admin receives order history`);
   }
 
   console.log('\n--- 6. APPLICATION FEE INTEGRITY ---');
@@ -482,12 +508,12 @@ async function runTests() {
 
   // Clean up test records
   await Promise.all([
-    User.deleteMany({ _id: { $in: [adminUser._id, memberAlice._id, memberBob._id] } }),
-    Session.deleteMany({ user: { $in: [adminUser._id, memberAlice._id, memberBob._id] } }),
+    User.deleteMany({ _id: { $in: [adminUser._id, adminTwo._id, memberAlice._id, memberBob._id] } }),
+    Session.deleteMany({ user: { $in: [adminUser._id, adminTwo._id, memberAlice._id, memberBob._id] } }),
     Customer.deleteMany({ _id: aliceCustomer._id }),
     Application.deleteMany({ customerId: aliceCustomer._id }),
-    Wallet.deleteMany({ userId: { $in: [adminUser._id, memberAlice._id, memberBob._id] } }),
-    Order.deleteMany({ userId: { $in: [adminUser._id, memberAlice._id, memberBob._id] } }),
+    Wallet.deleteMany({ userId: { $in: [adminUser._id, adminTwo._id, memberAlice._id, memberBob._id] } }),
+    Order.deleteMany({ userId: { $in: [adminUser._id, adminTwo._id, memberAlice._id, memberBob._id] } }),
   ]);
 
   server.close();

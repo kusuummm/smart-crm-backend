@@ -491,13 +491,28 @@ async function runTests() {
     assert(res.status === 200, `Bob can revoke his own session (got ${res.status})`);
   }
 
-  console.log('\n--- 9. WALLET DATA ISOLATION ---');
+  console.log('\n--- 9. WALLET DATA ISOLATION & MEMBER RESTRICTION ---');
   {
-    // Alice accesses /api/wallet
+    // Non-admin member cannot view wallet / balance updates
     const res = await request('GET', '/api/wallet', {
       headers: { Authorization: `Bearer ${aliceToken}` },
     });
-    assert(res.status === 200 && String(res.data.wallet.userId) === String(memberA._id), `Alice's wallet query returns Alice's wallet only (userId: ${res.data?.wallet?.userId})`);
+    assert(res.status === 403, `Member attempting GET /api/wallet returns 403 Forbidden (got ${res.status})`);
+  }
+  {
+    // Non-admin member cannot add balance
+    const res = await request('POST', '/api/wallet/recharge', {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      body: { amount: 500, paymentMethod: 'UPI' },
+    });
+    assert(res.status === 403, `Member attempting POST /api/wallet/recharge returns 403 Forbidden (got ${res.status})`);
+  }
+  {
+    // Admin accesses their own isolated /api/wallet
+    const res = await request('GET', '/api/wallet', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert(res.status === 200 && String(res.data.wallet.userId) === String(adminUser._id), `Admin's wallet query returns only Admin's wallet (userId: ${res.data?.wallet?.userId})`);
   }
 
   console.log('\n================================================================');

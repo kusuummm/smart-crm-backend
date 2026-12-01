@@ -182,7 +182,7 @@ const login = asyncHandler(async (req, res) => {
       avatar: user.avatar,
       status: user.status,
       phone: user.phone || '',
-      balance: user.balance || '₹0.0',
+      ...(['admin', 'owner'].includes((user.role || '').toLowerCase()) ? { balance: user.balance || '₹0.0' } : {}),
     },
   });
 });
@@ -198,13 +198,18 @@ const getMe = asyncHandler(async (req, res) => {
     userData = { ...req.user };
   }
 
-  try {
-    const Wallet = require('../models/Wallet');
-    const wallet = await Wallet.findOne({ userId: req.user._id });
-    if (wallet) {
-      userData.balance = `₹${wallet.balance.toFixed(1)}`;
-    }
-  } catch {}
+  const isAdminOrOwnerUser = ['admin', 'owner'].includes((userData.role || '').toLowerCase());
+  if (isAdminOrOwnerUser) {
+    try {
+      const Wallet = require('../models/Wallet');
+      const wallet = await Wallet.findOne({ userId: req.user._id });
+      if (wallet) {
+        userData.balance = `₹${wallet.balance.toFixed(1)}`;
+      }
+    } catch {}
+  } else {
+    delete userData.balance;
+  }
 
   res.json({ success: true, user: userData });
 });
@@ -271,7 +276,7 @@ const updateMe = asyncHandler(async (req, res) => {
       avatar: user.avatar,
       status: user.status,
       phone: user.phone,
-      balance: user.balance || '₹0.0',
+      ...(['admin', 'owner'].includes((user.role || '').toLowerCase()) ? { balance: user.balance || '₹0.0' } : {}),
     },
   });
 });
@@ -653,7 +658,7 @@ const registerVerifyOtp = asyncHandler(async (req, res) => {
       status: user.status,
       isApproved: user.isApproved,
       phone: user.phone || '',
-      balance: user.balance || '₹0.0',
+      ...(['admin', 'owner'].includes((user.role || '').toLowerCase()) ? { balance: user.balance || '₹0.0' } : {}),
     },
   });
 });
@@ -1096,7 +1101,7 @@ const verify2FA = asyncHandler(async (req, res) => {
       avatar: user.avatar,
       status: user.status,
       phone: user.phone || '',
-      balance: user.balance || '₹0.0',
+      ...(['admin', 'owner'].includes((user.role || '').toLowerCase()) ? { balance: user.balance || '₹0.0' } : {}),
       twoFactorEnabled: user.twoFactorEnabled,
     },
   });

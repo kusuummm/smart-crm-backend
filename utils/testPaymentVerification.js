@@ -100,12 +100,21 @@ async function runTests() {
   await connectDB();
 
   // Clean up previous test records
-  const testEmails = ['payment_tester@crm.com', 'payment_buyer@crm.com'];
+  const testEmails = ['payment_tester@crm.com', 'payment_member_restricted@crm.com', 'payment_buyer@crm.com'];
   await User.deleteMany({ email: { $in: testEmails } });
 
   const testUser = await User.create({
-    name: 'Payment Tester',
+    name: 'Payment Admin Tester',
     email: 'payment_tester@crm.com',
+    password: 'Password123!',
+    role: 'admin',
+    status: 'active',
+    isApproved: true,
+  });
+
+  const restrictedMember = await User.create({
+    name: 'Restricted Member',
+    email: 'payment_member_restricted@crm.com',
     password: 'Password123!',
     role: 'member',
     status: 'active',
@@ -119,8 +128,21 @@ async function runTests() {
     userAgent: 'PaymentTestRunner',
   });
 
+  const memberSession = await Session.create({
+    user: restrictedMember._id,
+    tokenId: `sid_m_${Date.now()}_${Math.random()}`,
+    ipAddress: '127.0.0.1',
+    userAgent: 'PaymentTestRunnerMember',
+  });
+
   const userToken = jwt.sign(
     { id: testUser._id, role: testUser.role, sid: session.tokenId },
+    process.env.JWT_SECRET || 'test_jwt_secret',
+    { expiresIn: '1h' }
+  );
+
+  const restrictedMemberToken = jwt.sign(
+    { id: restrictedMember._id, role: restrictedMember.role, sid: memberSession.tokenId },
     process.env.JWT_SECRET || 'test_jwt_secret',
     { expiresIn: '1h' }
   );
@@ -199,6 +221,13 @@ async function runTests() {
   }
 
   console.log('\n--- 2. TRANSACTION AMOUNTS, CURRENCIES & ORDER IDENTIFIERS ---');
+  {
+    // Verify restricted member cannot access /api/wallet or create-order
+    const memRes = await request('GET', '/api/wallet', {
+      headers: { Authorization: `Bearer ${restrictedMemberToken}` },
+    });
+    assert(memRes.status === 403, `Non-admin member GET /api/wallet rejected with 403 (got ${memRes.status})`);
+  }
   let topupOrder;
   {
     // Create authentic order for ₹500 top-up
@@ -545,9 +574,9 @@ async function runTests() {
   // Teardown
   await Promise.all([
     User.deleteMany({ email: { $in: testEmails } }),
-    Session.deleteMany({ user: testUser._id }),
-    Wallet.deleteMany({ userId: testUser._id }),
-    Order.deleteMany({ userId: testUser._id }),
+    Session.deleteMany({ user: { $in: [testUser._id, restrictedMember._id] } }),
+    Wallet.deleteMany({ userId: { $in: [testUser._id, restrictedMember._id] } }),
+    Order.deleteMany({ userId: { $in: [testUser._id, restrictedMember._id] } }),
   ]);
 
   server.close();

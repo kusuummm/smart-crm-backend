@@ -11,13 +11,14 @@ const {
   getTransactions,
   handleRazorpayWebhook,
 } = require('../controllers/walletController');
-const { protect } = require('../middleware/auth');
+const { protect, authorize } = require('../middleware/auth');
 
 // Public Gateway Webhooks (Verified via x-razorpay-signature HMAC)
 router.post('/webhook/razorpay', handleRazorpayWebhook);
 
-// Protected Wallet & Checkout Endpoints
+// Protected Wallet & Checkout Endpoints (Strictly Admin & Owner only — Members cannot view balance or recharge)
 router.use(protect);
+router.use(authorize('admin', 'owner'));
 
 // Trusted Pricing & Calculation Endpoints
 router.get('/pricing/catalog', getPricingCatalog);

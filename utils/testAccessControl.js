@@ -150,6 +150,7 @@ async function runTests() {
   const automationRoutes = require('../routes/automationRoutes');
   const whatsappRoutes = require('../routes/whatsappRoutes');
   const reportRoutes = require('../routes/reportRoutes');
+  const walletRoutes = require('../routes/walletRoutes');
 
   const app = express();
   app.use(express.json());
@@ -173,6 +174,7 @@ async function runTests() {
   app.use('/api/automations', automationRoutes);
   app.use('/api/whatsapp', whatsappRoutes);
   app.use('/api/reports', reportRoutes);
+  app.use('/api/wallet', walletRoutes);
 
   app.use(notFound);
   app.use(errorHandler);
@@ -297,6 +299,26 @@ async function runTests() {
       body: { paymentStatus: 'completed' },
     });
     assert(res.status === 403, `Member attempting PATCH /api/applications/:id/payment returns 403 Forbidden (got ${res.status})`);
+  }
+  {
+    const res = await request('GET', '/api/wallet', {
+      headers: { Authorization: `Bearer ${memberToken}` },
+    });
+    assert(res.status === 403, `Member attempting GET /api/wallet returns 403 Forbidden (got ${res.status})`);
+  }
+  {
+    const res = await request('POST', '/api/wallet/create-order', {
+      headers: { Authorization: `Bearer ${memberToken}` },
+      body: { amount: 500 },
+    });
+    assert(res.status === 403, `Member attempting POST /api/wallet/create-order returns 403 Forbidden (got ${res.status})`);
+  }
+  {
+    const res = await request('POST', '/api/wallet/recharge', {
+      headers: { Authorization: `Bearer ${memberToken}` },
+      body: { orderId: 'order_test', paymentId: 'pay_test' },
+    });
+    assert(res.status === 403, `Member attempting POST /api/wallet/recharge returns 403 Forbidden (got ${res.status})`);
   }
 
   console.log('\n--- 3. OBJECT-LEVEL AUTHORIZATION (IDOR) PREVENTION ---');

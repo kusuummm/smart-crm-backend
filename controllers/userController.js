@@ -13,10 +13,20 @@ const Wallet = require('../models/Wallet');
 const Meeting = require('../models/Meeting');
 const Application = require('../models/Application');
 
+const assertAdminOrOwner = (req, res, action = 'manage employees') => {
+  const callerRole = (req.user?.role || '').toLowerCase().trim();
+  if (callerRole !== 'admin' && callerRole !== 'owner') {
+    res.status(403);
+    throw new Error(`Only Administrators or Owners can ${action}. Employees can only add clients.`);
+  }
+  return callerRole;
+};
+
 // @desc    Create a new telecaller (or admin) account
 // @route   POST /api/users
 // @access  Private/Admin
 const createUser = asyncHandler(async (req, res) => {
+  const callerRole = assertAdminOrOwner(req, res, 'add or create new employees');
   const { name, email, password, role, phone, status, isApproved } = req.body;
 
   if (!name || !email || !password) {
@@ -53,7 +63,6 @@ const createUser = asyncHandler(async (req, res) => {
   }
 
   // Security guard: Only an Owner can create another Owner account
-  const callerRole = (req.user?.role || '').toLowerCase();
   if (assignedRole === 'owner' && callerRole !== 'owner') {
     res.status(403);
     throw new Error('Only an organization Owner can create another Owner account');
@@ -249,13 +258,12 @@ const getUserById = asyncHandler(async (req, res) => {
 // @route   PUT /api/users/:id
 // @access  Private/Admin
 const updateUser = asyncHandler(async (req, res) => {
+  const callerRole = assertAdminOrOwner(req, res, 'update employee accounts');
   const user = await User.findById(req.params.id);
   if (!user) {
     res.status(404);
     throw new Error('User not found');
   }
-
-  const callerRole = (req.user?.role || '').toLowerCase();
 
   // Hierarchy guard: Non-owners cannot modify an Owner account
   if (user.role?.toLowerCase() === 'owner' && callerRole !== 'owner') {
@@ -370,6 +378,7 @@ const toggleUserStatus = asyncHandler(async (req, res) => {
 // @route   DELETE /api/users/:id
 // @access  Private/Admin
 const deleteUser = asyncHandler(async (req, res) => {
+  const callerRole = assertAdminOrOwner(req, res, 'delete employee accounts');
   const user = await User.findById(req.params.id);
   if (!user) {
     res.status(404);
@@ -382,7 +391,6 @@ const deleteUser = asyncHandler(async (req, res) => {
     throw new Error('You cannot delete your own account');
   }
 
-  const callerRole = (req.user?.role || '').toLowerCase();
   if (user.role?.toLowerCase() === 'owner') {
     if (callerRole !== 'owner') {
       res.status(403);

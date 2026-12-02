@@ -45,10 +45,19 @@ const getTeams = asyncHandler(async (req, res) => {
   res.json({ success: true, teams: doc.value || DEFAULT_TEAMS });
 });
 
+const assertAdminOrOwner = (req, res) => {
+  const role = (req.user?.role || '').toLowerCase().trim();
+  if (role !== 'admin' && role !== 'owner') {
+    res.status(403);
+    throw new Error('Only Administrators or Owners can create or modify teams and employees. Employees can only add clients.');
+  }
+};
+
 // @desc    Create or append a team
 // @route   POST /api/teams
-// @access  Private
+// @access  Private/Admin
 const createTeam = asyncHandler(async (req, res) => {
+  assertAdminOrOwner(req, res);
   const newTeam = {
     id: req.body.id || `team_${Date.now()}`,
     name: req.body.name || 'New Team',
@@ -82,8 +91,9 @@ const createTeam = asyncHandler(async (req, res) => {
 
 // @desc    Update an existing team
 // @route   PUT /api/teams/:id
-// @access  Private
+// @access  Private/Admin
 const updateTeam = asyncHandler(async (req, res) => {
+  assertAdminOrOwner(req, res);
   const { id } = req.params;
   let doc = await SystemConfig.findOne({ key: 'teams' });
   let list = doc?.value && Array.isArray(doc.value) ? doc.value : [...DEFAULT_TEAMS];
@@ -112,8 +122,9 @@ const updateTeam = asyncHandler(async (req, res) => {
 
 // @desc    Delete a team
 // @route   DELETE /api/teams/:id
-// @access  Private
+// @access  Private/Admin
 const deleteTeam = asyncHandler(async (req, res) => {
+  assertAdminOrOwner(req, res);
   const { id } = req.params;
   let doc = await SystemConfig.findOne({ key: 'teams' });
   let list = doc?.value && Array.isArray(doc.value) ? doc.value : [...DEFAULT_TEAMS];

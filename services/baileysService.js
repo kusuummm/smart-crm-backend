@@ -1,4 +1,3 @@
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = require('@whiskeysockets/baileys');
 const qrcode = require('qrcode');
 const path = require('path');
 const fs = require('fs');
@@ -6,6 +5,15 @@ const pino = require('pino');
 const SystemConfig = require('../models/SystemConfig');
 const WhatsAppLog = require('../models/WhatsAppLog');
 const Customer = require('../models/Customer');
+
+// Dynamic ESM loader so CommonJS on Node 20.x can import @whiskeysockets/baileys without ERR_REQUIRE_ESM
+let baileysModulePromise = null;
+function loadBaileys() {
+  if (!baileysModulePromise) {
+    baileysModulePromise = import('@whiskeysockets/baileys');
+  }
+  return baileysModulePromise;
+}
 
 const AUTH_DIR = path.join(__dirname, '../auth_info_baileys');
 const BACKUP_KEY = 'baileys_auth_backup';
@@ -68,6 +76,7 @@ async function initBaileys(forceRestart = false) {
   connectionStatus = 'connecting';
 
   try {
+    const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = await loadBaileys();
     await restoreAuthFromDb();
     if (!fs.existsSync(AUTH_DIR)) fs.mkdirSync(AUTH_DIR, { recursive: true });
 

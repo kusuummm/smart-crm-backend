@@ -190,6 +190,7 @@ const createOrder = asyncHandler(async (req, res) => {
 
   res.json({
     success: true,
+    gatewayConfigured: Boolean(keyId && keySecret && razorpayOrder),
     orderId: effectiveOrderId,
     order: razorpayOrder || {
       id: effectiveOrderId,
@@ -206,7 +207,7 @@ const createOrder = asyncHandler(async (req, res) => {
       payeeName,
       amount: numAmount,
     },
-    keyId: keyId || null,
+    keyId: keyId && razorpayOrder ? keyId : null,
   });
 });
 
@@ -263,32 +264,52 @@ const rechargeWallet = asyncHandler(async (req, res) => {
     );
   }
 
-  // 5. Gateway Cryptographic HMAC Verification & Direct Provider Status Verification
-  const effectivePaymentId = razorpay_payment_id || utrNumber || paymentId || `pay_${Date.now()}`;
+  // 5. Mandatory Gateway Cryptographic HMAC Signature & Live Provider Verification
+  // Unverified top-ups (e.g., manual UPI button clicks or simulated gateway submissions without Razorpay proof) are strictly rejected.
+  const razorpayKeyId = process.env.RAZORPAY_KEY_ID;
   const razorpaySecret = process.env.RAZORPAY_KEY_SECRET;
 
-  if (razorpay_payment_id) {
-    // A. Verify local HMAC signature if present
-    if (razorpaySecret && razorpay_order_id && razorpay_signature) {
-      const expectedSignature = crypto
-        .createHmac('sha256', razorpaySecret)
-        .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-        .digest('hex');
-
-      if (expectedSignature !== razorpay_signature) {
-        res.status(400);
-        throw new Error('Payment verification failed: Invalid cryptographic signature from payment gateway.');
-      }
-    }
-
-    // B. Direct Payment Verification directly with provider REST API
-    await verifyPaymentWithProvider({
-      paymentId: razorpay_payment_id,
-      expectedOrderId: order.orderId,
-      expectedAmount: order.pricing.total,
-      expectedCurrency: 'INR',
-    });
+  if (!razorpayKeyId || !razorpaySecret) {
+    res.status(503);
+    throw new Error(
+      'Payment verification unavailable: Live payment gateway credentials are not configured on the server. Wallet cannot be credited without verified payment.'
+    );
   }
+
+  if (!razorpay_payment_id || !razorpay_order_id || !razorpay_signature) {
+    res.status(400);
+    throw new Error(
+      'Payment not completed: Verified payment gateway proof (payment ID, order ID, and cryptographic signature) is required before adding money to wallet.'
+    );
+  }
+
+  if (razorpay_order_id !== order.orderId) {
+    res.status(400);
+    throw new Error('Payment verification failed: Gateway order ID does not match the server order.');
+  }
+
+  // A. Constant-time HMAC-SHA256 signature verification
+  const expectedSignature = crypto
+    .createHmac('sha256', razorpaySecret)
+    .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+    .digest('hex');
+
+  const sigBuf = Buffer.from(String(razorpay_signature).trim(), 'utf8');
+  const expectedBuf = Buffer.from(expectedSignature, 'utf8');
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    res.status(400);
+    throw new Error('Payment verification failed: Invalid cryptographic signature from payment gateway.');
+  }
+
+  // B. Direct Payment Verification against Razorpay REST API (must be captured/authorized, INR, exact order & amount)
+  await verifyPaymentWithProvider({
+    paymentId: razorpay_payment_id,
+    expectedOrderId: order.orderId,
+    expectedAmount: order.pricing.total,
+    expectedCurrency: 'INR',
+  });
+
+  const effectivePaymentId = razorpay_payment_id;
 
   // 6. Centralized Idempotent Fulfillment
   const fulfillment = await fulfillOrderPayment({
@@ -323,19 +344,17 @@ const handleRazorpayWebhook = asyncHandler(async (req, res) => {
   const signature = req.headers['x-razorpay-signature'];
   const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
 
-  // 1. Validate Webhook Signature
-  if (webhookSecret) {
-    const { valid, reason } = verifyWebhookSignature({
-      rawBody: req.rawBody,
-      signature,
-      secret: webhookSecret,
-    });
+  // 1. Validate Webhook Signature unconditionally (never fulfill webhooks without secret + valid HMAC)
+  const { valid, reason } = verifyWebhookSignature({
+    rawBody: req.rawBody,
+    signature,
+    secret: webhookSecret,
+  });
 
-    if (!valid) {
-      console.warn(`[Razorpay Webhook Signature Rejected]: ${reason}`);
-      res.status(400);
-      throw new Error(`Webhook signature validation failed: ${reason}`);
-    }
+  if (!valid) {
+    console.warn(`[Razorpay Webhook Signature Rejected]: ${reason}`);
+    res.status(400);
+    throw new Error(`Webhook signature validation failed: ${reason}`);
   }
 
   const event = req.body;

@@ -114,16 +114,11 @@ async function verifyPaymentWithProvider({
       throw error;
     }
   } else {
-    // Simulated fallback in offline/dev environments when keys are pending
-    return {
-      verified: true,
-      simulated: true,
-      status: 'captured',
-      amount: expectedAmount ? Math.round(expectedAmount * 100) : 0,
-      currency: expectedCurrency,
-      order_id: expectedOrderId,
-      paymentId,
-    };
+    const error = new Error(
+      'Payment gateway credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured on the server. Unverified payments cannot be credited.'
+    );
+    error.statusCode = 503;
+    throw error;
   }
 
   if (!paymentData) {

@@ -312,6 +312,67 @@ async function runTests() {
     assert(res.status === 400, `Webhook with non-INR currency is rejected with 400 (got ${res.status})`);
   }
 
+  {
+    // Unverified direct recharge without Razorpay payment confirmation MUST be rejected and NEVER credit wallet
+    const unverifiedRes = await request('POST', '/api/wallet/recharge', {
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: {
+        orderId: topupOrder.orderId,
+        amount: 500,
+        paymentMethod: 'UPI App / Dynamic QR',
+        paymentId: `upi_fake_${Date.now()}`,
+      },
+    });
+    assert(
+      unverifiedRes.status === 400 || unverifiedRes.status === 503,
+      `Unverified wallet recharge without gateway proof is rejected (got ${unverifiedRes.status})`
+    );
+
+    const dbOrderCheck = await Order.findOne({ orderId: topupOrder.orderId });
+    assert(dbOrderCheck.status === 'created', `Order remains 'created' after unverified recharge attempt`);
+
+    const walletCheck = await Wallet.findOne({ userId: testUser._id });
+    assert(!walletCheck || walletCheck.balance === 0, `Wallet balance remains 0 after unverified recharge attempt`);
+
+    // Even when gateway keys are present, missing or invalid Razorpay signature MUST return 400 and leave balance 0
+    const prevKeyId = process.env.RAZORPAY_KEY_ID;
+    const prevKeySecret = process.env.RAZORPAY_KEY_SECRET;
+    process.env.RAZORPAY_KEY_ID = 'rzp_test_dummy_key';
+    process.env.RAZORPAY_KEY_SECRET = 'dummy_secret_for_signature_check';
+    try {
+      const missingProofRes = await request('POST', '/api/wallet/recharge', {
+        headers: { Authorization: `Bearer ${userToken}` },
+        body: {
+          orderId: topupOrder.orderId,
+          amount: 500,
+          paymentMethod: 'UPI App / Dynamic QR',
+          paymentId: 'upi_fake_bypass',
+        },
+      });
+      assert(missingProofRes.status === 400, `Missing Razorpay proof rejected with 400 (got ${missingProofRes.status})`);
+
+      const badSigRes = await request('POST', '/api/wallet/recharge', {
+        headers: { Authorization: `Bearer ${userToken}` },
+        body: {
+          orderId: topupOrder.orderId,
+          amount: 500,
+          razorpay_order_id: topupOrder.orderId,
+          razorpay_payment_id: 'pay_fake_123',
+          razorpay_signature: 'invalid_signature_hex',
+        },
+      });
+      assert(badSigRes.status === 400, `Forged Razorpay signature rejected with 400 (got ${badSigRes.status})`);
+
+      const walletCheckAfter = await Wallet.findOne({ userId: testUser._id });
+      assert(!walletCheckAfter || walletCheckAfter.balance === 0, `Wallet balance stays 0 after forged signature attempt`);
+    } finally {
+      if (prevKeyId === undefined) delete process.env.RAZORPAY_KEY_ID;
+      else process.env.RAZORPAY_KEY_ID = prevKeyId;
+      if (prevKeySecret === undefined) delete process.env.RAZORPAY_KEY_SECRET;
+      else process.env.RAZORPAY_KEY_SECRET = prevKeySecret;
+    }
+  }
+
   console.log('\n--- 3. UNCONFIRMED PAYMENTS & FAILED PAYMENT HANDLING ---');
   let failedTestOrder;
   {
